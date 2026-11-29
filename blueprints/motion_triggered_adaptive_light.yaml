@@ -6,6 +6,11 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.7.2**: Fresh Light Readings and Manual Off
+    - When the last light reading is older than the light's last change, it is not known whether the light was on when it was measured. The automation then waits for a new reading taken after the motion and decides on that. If the motion sensor turns off before a new reading arrives, the light stays off.
+    - This replaces the rule from v1.6.2, which treated such readings as dark and could turn the light on in daylight, for example after a restart.
+    - Turning the light off during a motion session ends the session. New motion no longer turns it back on until the next session.
+
     **v1.7.1**: Time Helpers Only
     - The Motion Grace Period Helper now only accepts time helpers. A time like 00:02:00 is always clear, while a number helper's unit is only a label.
 
@@ -326,6 +331,7 @@ variables:
   additional_targets: !input additional_targets
   keep_manual_light_on: !input keep_manual_light_on
   light_entity: !input light_entity
+  motion_entity: !input motion_entity
   motion_grace_period: !input motion_grace_period
   motion_grace_period_entity: !input motion_grace_period_entity
 
@@ -340,14 +346,16 @@ variables:
     {{ is_state(light_entity, "on") and states[light_entity].context.parent_id is none }}
   ambient_exceeded_threshold: >
     {{ states(ambient_sensor_entity) | int(0) >= ambient_threshold | int(0) }}
-  # Dark enough to turn the light on. A reading from before the light last
-  # turned off was taken with the light on, so it does not count as bright.
-  ambient_dark: >
+  # The measured light level is below the threshold
+  ambient_below: >
+    {% set ambient = states[ambient_sensor_entity] %}
+    {{ ambient is not none and ambient.state | is_number and ambient.state | float < ambient_threshold | float(0) }}
+  # The last reading was taken before the light last changed, so it is not
+  # known whether the light was on at that moment. A new reading is needed.
+  ambient_needs_new_reading: >
     {% set ambient = states[ambient_sensor_entity] %}
     {% set light = states[light_entity] %}
-    {% set below = ambient is not none and ambient.state | is_number and ambient.state | float < ambient_threshold | float(0) %}
-    {% set from_light = ambient is not none and light is not none and light.state == "off" and ambient.last_reported < light.last_changed %}
-    {{ below or from_light }}
+    {{ ambient is not none and light is not none and light.state == "off" and ambient.last_reported < light.last_changed }}
   # Blocking inputs may hold a list, a single entity (older automations) or nothing
   blocking_entities_on: >
     {{ [] if blocking_entity_on is none else ([blocking_entity_on] if blocking_entity_on is string else blocking_entity_on) }}
@@ -403,10 +411,10 @@ conditions:
         conditions:
           - condition: trigger
             id: motion
-          - alias: "If Ambient is below threshold"
+          - alias: "If Ambient is below threshold, or a new reading is needed"
             condition: template
             value_template: >
-              {{ ambient_dark == true }}
+              {{ ambient_below == true or ambient_needs_new_reading == true }}
           - alias: "If Blocking entities are satisfied"
             condition: template
             value_template: >
@@ -445,11 +453,29 @@ actions:
       - condition: trigger
         id: motion
     then:
+      # When the last reading is older than the light's last change, wait for a
+      # reading taken after this motion, or until the motion sensor turns off again.
+      - alias: "Wait for a new light reading, if needed"
+        if:
+          - condition: template
+            value_template: >
+              {{ ambient_needs_new_reading == true }}
+        then:
+          - wait_template: >
+              {% set ambient = states[ambient_sensor_entity] %}
+              {{ (ambient is not none and ambient.last_reported > trigger.to_state.last_changed)
+                 or not is_state(motion_entity, "on") }}
+
+      # Turn on only on a reading below the threshold. If a new reading was
+      # needed, it must be one taken after this motion.
       - alias: "If Ambient light is below threshold"
         if:
           - condition: template
             value_template: >
-              {{ ambient_dark == true }}
+              {% set ambient = states[ambient_sensor_entity] %}
+              {% set below = ambient is not none and ambient.state | is_number and ambient.state | float < ambient_threshold | float(0) %}
+              {% set new_reading = ambient is not none and ambient.last_reported > trigger.to_state.last_changed %}
+              {{ below and (ambient_needs_new_reading != true or new_reading) }}
         then:
           # Turn on the light with effective brightness and color temperature (night/day aware)
           - service: light.turn_on
@@ -493,6 +519,12 @@ actions:
                       from: "off"
                       to: "on"
                       id: motion_again
+                    # Someone turned the light off: end the session
+                    - platform: state
+                      entity_id: !input light_entity
+                      from: "on"
+                      to: "off"
+                      id: light_off
 
                 # On new motion, run the same checks a new trigger would
                 - alias: "If new motion was detected"
@@ -518,9 +550,12 @@ actions:
                           value_template: >
                             {{ not (keep_manual_light_on == true and light_turned_on_manually == true) }}
                       then:
-                        # Not blocked: refresh brightness and color
-                        - alias: "If no blocking"
+                        # Light still on and not blocked: refresh brightness and color
+                        - alias: "If the light is on and no blocking"
                           if:
+                            - condition: state
+                              entity_id: !input light_entity
+                              state: "on"
                             - condition: template
                               value_template: >
                                 {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
@@ -543,11 +578,11 @@ actions:
                                 - service: homeassistant.turn_on
                                   target: !input additional_targets
 
-              # Stop when motion has ended for the grace period
+              # Stop when motion has ended for the grace period, or the light was turned off
               until:
                 - condition: template
                   value_template: >
-                    {{ wait.trigger is none or wait.trigger.id == "motion_ended" }}
+                    {{ wait.trigger is none or wait.trigger.id in ["motion_ended", "light_off"] }}
 
   # Always turn off light at the end, ensuring no light remains on
   - service: light.turn_off
