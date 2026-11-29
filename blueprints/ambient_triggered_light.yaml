@@ -1,14 +1,14 @@
 blueprint:
   name: Ambient-Triggered Light
   description: |
-    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. When the last blocking entity clears while it is dark, for example when you get home after dark or wake up, the lights turn on. Optionally, the lights turn off when a blocking entity becomes active, for example when everyone leaves or sleep starts. A manual off is respected until the next dark period, wake-up or end of blocking.
+    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion, occupancy or presence sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. When the last blocking entity clears while it is dark, for example when you get home after dark or wake up, the lights turn on. Optionally, the lights turn off when a blocking entity becomes active, for example when everyone leaves or sleep starts. A manual off is respected until the next dark period, wake-up or end of blocking.
 
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
-    **v1.2.1**: Motion or Occupancy Sensors
-    - The sensor field is renamed to Motion or Occupancy Sensors and now only lists motion, occupancy and presence sensors, like the motion light blueprint.
-    - Automations you already have keep their sensors and work as before.
+    **v1.3.0**: Occupancy and Presence Sensors
+    - The sensor input now only lists motion, occupancy and presence sensors, for example mmWave presence sensors, instead of every binary sensor.
+    - Existing automations keep working without changes.
 
     **v1.2.0**: Turn Off When Blocked
     - New option Turn Off When Blocked. When it is on, the lights turn off once a blocking entity has been active for Blocked For, for example when everyone leaves or sleep starts.
@@ -139,7 +139,7 @@ blueprint:
       input:
         motion_entities:
           name: Motion or Occupancy Sensors
-          description: Optional motion, occupancy or presence sensors. When set, the lights only turn on if one of them saw motion within the timeout, and turn off after no motion for the timeout. Motion never turns the lights off right away.
+          description: Optional motion, occupancy or presence sensors. When set, the lights only turn on if one of them detected someone within the timeout, and turn off after nobody is detected for the timeout. A sensor clearing never turns the lights off right away.
           default: []
           selector:
             entity:
@@ -152,13 +152,13 @@ blueprint:
                     - presence
         presence_timeout:
           name: No Motion For
-          description: How long without motion before the room counts as empty.
+          description: How long without motion or occupancy before the room counts as empty.
           default: "00:30:00"
           selector:
             time: {}
         presence_daytime_only:
           name: Only While The Sun Is Up
-          description: Only use the motion sensors while the sun is up. After sunset the lights follow the light level alone, so they stay on while you sit still.
+          description: Only use the motion or occupancy sensors while the sun is up. After sunset the lights follow the light level alone, so they stay on while you sit still.
           default: true
           selector:
             boolean: {}
@@ -229,7 +229,7 @@ blueprint:
       input:
         respect_manual_off:
           name: Respect Manual Off
-          description: If you turn the lights off yourself, they stay off until the next dark period, the next wake-up or the end of blocking, even when motion is seen.
+          description: If you turn the lights off yourself, they stay off until the next dark period, the next wake-up or the end of blocking, even when motion or occupancy is detected.
           default: true
           selector:
             boolean: {}
