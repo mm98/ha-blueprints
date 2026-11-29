@@ -1,10 +1,14 @@
 blueprint:
   name: Motion-Triggered Adaptive Light
   description: |
-    Controls a light based on motion or occupancy, ambient brightness, and color temperature. Activates the light when motion or occupancy is detected and ambient light is below the threshold, and turns it off after motion stops or ambient light rises. Supports optional night mode with lower brightness, blocking entities, leaving manually turned on lights alone, and automatic light reset after Home Assistant restart or power recovery.
+    Controls a light based on motion or occupancy, ambient brightness, and color temperature. Activates the light when motion or occupancy is detected and ambient light is below the threshold, and turns it off after motion stops. Supports optional night mode with lower brightness, blocking entities, leaving manually turned on lights alone, and automatic light reset after Home Assistant restart or power recovery.
 
     <details>
     <summary><strong>🧾 Version History</strong></summary>
+
+    **v1.6.2**: Light No Longer Turns Itself Off
+    - New motion while the light is on no longer turns it off when the light level is at or above the threshold. The light itself raises the reading, so it could turn off before the grace period ended.
+    - The light now turns off when motion has stopped for the grace period.
 
     **v1.6.1**: Presence Sensor Label
     - The sensor input is now called Presence Sensor, the same as in Ambient-Triggered Light. It still lists motion, occupancy and presence sensors.
@@ -83,7 +87,7 @@ blueprint:
     # Light sensor input
     light_entity:
       name: Motion-Activated Light
-      description: The light that will be turned on when motion is detected and turned off after motion stops or ambient brightness increases.
+      description: The light that will be turned on when motion is detected and turned off after motion stops.
       selector:
         entity:
           domain: light
@@ -337,8 +341,6 @@ variables:
     {{ night_brightness_level if is_nightmode == true else brightness_level }}
   color_temperature_effective: &color_temperature_effective >
     {{ night_color_temperature if is_nightmode == true else color_temperature }}
-  # Set during a motion session when the room gets bright enough
-  end_session: false
 
 triggers:
   # Trigger when motion turns on
@@ -375,20 +377,6 @@ conditions:
             value_template: >
               {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
         alias: If Motion detected, ambient below threshold and no blocking
-
-      # When motion detected, light already on, and ambient brightness above or equal to threshold
-      - condition: and
-        conditions:
-          - condition: trigger
-            id: motion
-          - alias: "If Ambient is equal to or above threshold"
-            condition: template
-            value_template: >
-              {{ ambient_exceeded_threshold == true }}
-          - condition: state
-            entity_id: !input light_entity
-            state: "on"
-        alias: If Motion detected, ambient equal to or above threshold and light already on
 
       # When Home Assistant restarts and reset light option is enabled
       - condition: and
@@ -522,24 +510,11 @@ actions:
                                     - service: homeassistant.turn_on
                                       target: !input additional_targets
 
-                            # Bright enough and the light is on: end the session
-                            - alias: "If ambient equal to or above threshold and light on"
-                              conditions:
-                                - condition: template
-                                  value_template: >
-                                    {{ ambient_exceeded_threshold == true }}
-                                - condition: state
-                                  entity_id: !input light_entity
-                                  state: "on"
-                              sequence:
-                                - variables:
-                                    end_session: true
-
-              # Stop when motion has ended, or when it got bright enough
+              # Stop when motion has ended for the grace period
               until:
                 - condition: template
                   value_template: >
-                    {{ end_session == true or wait.trigger is none or wait.trigger.id == "motion_ended" }}
+                    {{ wait.trigger is none or wait.trigger.id == "motion_ended" }}
 
   # Always turn off light at the end, ensuring no light remains on
   - service: light.turn_off
