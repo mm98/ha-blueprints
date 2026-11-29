@@ -6,6 +6,11 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.7.0**: Grace Period Helper
+    - New optional Motion Grace Period Helper. Pick a time or number helper to set the grace period for several automations in one place.
+    - When a helper is set, its value is always used. Without one, or if it has no valid value, Motion Grace Period is used as before.
+    - A change to the helper is picked up the next time motion is detected.
+
     **v1.6.2**: Light No Longer Turns Itself Off
     - The ambient light level is only checked before the light turns on. While the light is on, the sensor mostly measures the light itself, so new motion could turn the light off before the grace period ended.
     - A reading taken while the light was still on no longer stops the light from turning on again. Some sensors only send a new reading a few seconds after motion.
@@ -218,6 +223,15 @@ blueprint:
           default: "00:02:00"
           selector:
             time: {}
+        motion_grace_period_entity:
+          name: Motion Grace Period Helper
+          description: Optional helper that sets the grace period, so several automations can share one value. When set, it is always used instead of Motion Grace Period. Use a time helper (time only) or a number helper in minutes. A number helper with the unit s or h counts in seconds or hours. If the helper has no valid value, Motion Grace Period is used.
+          default: null
+          selector:
+            entity:
+              filter:
+                - domain: input_datetime
+                - domain: input_number
 
     # Optional blocking entities to disable automation temporarily
     blocking_section:
@@ -310,6 +324,24 @@ variables:
   additional_targets: !input additional_targets
   keep_manual_light_on: !input keep_manual_light_on
   light_entity: !input light_entity
+  motion_grace_period: !input motion_grace_period
+  motion_grace_period_entity: !input motion_grace_period_entity
+
+  # Grace period in seconds. The helper always wins when it has a valid value.
+  grace_period_seconds: &grace_period_seconds >
+    {% set fallback = as_timedelta(motion_grace_period | string) %}
+    {% set fallback = fallback.total_seconds() if fallback is not none else 120 %}
+    {% set helper = motion_grace_period_entity %}
+    {% set value = states(helper) if helper is string else "unknown" %}
+    {% if helper is string and helper.startswith("input_number.") and value | is_number %}
+      {% set unit = (state_attr(helper, "unit_of_measurement") or "min") | lower %}
+      {% set factor = 1 if unit in ["s", "sec", "second", "seconds"] else (3600 if unit in ["h", "hour", "hours"] else 60) %}
+      {{ [value | float * factor, 0] | max }}
+    {% elif helper is string and helper.startswith("input_datetime.") and as_timedelta(value) is not none %}
+      {{ as_timedelta(value).total_seconds() }}
+    {% else %}
+      {{ fallback }}
+    {% endif %}
 
   light_turned_on_manually: &light_turned_on_manually >
     {{ is_state(light_entity, "on") and states[light_entity].context.parent_id is none }}
@@ -460,7 +492,8 @@ actions:
                       entity_id: !input motion_entity
                       from: "on"
                       to: "off"
-                      for: !input motion_grace_period
+                      for:
+                        seconds: "{{ grace_period_seconds }}"
                       id: motion_ended
                     - platform: state
                       entity_id: !input motion_entity
@@ -479,6 +512,7 @@ actions:
                     # not checked again, since the light itself raises the reading.
                     - variables:
                         light_turned_on_manually: *light_turned_on_manually
+                        grace_period_seconds: *grace_period_seconds
                         blocking_entity_on_allowed: *blocking_entity_on_allowed
                         blocking_entity_off_allowed: *blocking_entity_off_allowed
                         is_nightmode: *is_nightmode
