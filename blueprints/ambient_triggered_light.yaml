@@ -1,10 +1,14 @@
 blueprint:
   name: Ambient-Triggered Light
   description: |
-    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. A manual off is respected until the next dark period or wake-up.
+    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. When the last blocking entity clears while it is dark, for example when you get home after dark or wake up, the lights turn on. A manual off is respected until the next dark period, wake-up or end of blocking.
 
     <details>
     <summary><strong>🧾 Version History</strong></summary>
+
+    **v1.1.0**: Turn On When Blocking Ends
+    - When the last blocking entity clears and it is dark, the lights turn on. With Someone home as an off blocker, the lights come on when you get home after dark.
+    - This works like a wake-up: no motion is needed, and it ends a manual off.
 
     **v1.0.0**: Initial Release
     - Lights turn on when the average light level stays below the dark level, and off when it stays above the bright level.
@@ -171,7 +175,7 @@ blueprint:
       input:
         blocking_entity_on:
           name: Blocking Entities (on / true)
-          description: The lights do not turn on while any of these entities is on or true, e.g., Sleep mode. Blocking never turns lights off.
+          description: The lights do not turn on while any of these entities is on or true, e.g., Sleep mode. Blocking never turns lights off. When the last blocking entity clears and it is dark, the lights turn on.
           default: []
           selector:
             entity:
@@ -182,7 +186,7 @@ blueprint:
                 - switch
         blocking_entity_off:
           name: Blocking Entities (off / false)
-          description: The lights do not turn on while any of these entities is off or false, e.g., Someone home. Blocking never turns lights off.
+          description: The lights do not turn on while any of these entities is off or false, e.g., Someone home. Blocking never turns lights off. When the last blocking entity clears and it is dark, the lights turn on, e.g., when you get home after dark.
           default: []
           selector:
             entity:
@@ -200,7 +204,7 @@ blueprint:
       input:
         respect_manual_off:
           name: Respect Manual Off
-          description: If you turn the lights off yourself, they stay off until the next dark period or the next wake-up, even when motion is seen.
+          description: If you turn the lights off yourself, they stay off until the next dark period, the next wake-up or the end of blocking, even when motion is seen.
           default: true
           selector:
             boolean: {}
@@ -228,6 +232,8 @@ trigger_variables:
   tv_bright: !input bright_threshold
   tv_motion: !input motion_entities
   tv_wake: !input wake_entity
+  tv_block_on: !input blocking_entity_on
+  tv_block_off: !input blocking_entity_off
 
 variables:
   light_entities: !input light_entities
@@ -337,6 +343,19 @@ triggers:
     for: "00:00:02"
     id: wake
 
+  # The last blocking entity cleared, for example someone got home
+  - trigger: template
+    value_template: >
+      {% set on_list = [] if tv_block_on is none else ([tv_block_on] if tv_block_on is string else tv_block_on) %}
+      {% set off_list = [] if tv_block_off is none else ([tv_block_off] if tv_block_off is string else tv_block_off) %}
+      {{ (on_list + off_list) | count > 0
+         and on_list | select("is_state", ["on", "true"]) | list | count == 0
+         and off_list | select("is_state", ["off", "false"]) | list | count == 0
+         and (on_list + off_list) | map("states") | select("in", ["unknown", "unavailable"]) | list | count == 0 }}
+    # A short wait lets related sensors update first
+    for: "00:00:02"
+    id: unblocked
+
   # Home Assistant started, so a dark period during the restart is not missed
   - trigger: homeassistant
     event: start
@@ -352,21 +371,22 @@ actions:
               - dark
               - motion
               - wake
+              - unblocked
               - restarted
           - alias: "If dark, lights off and not blocked"
             condition: template
             value_template: >
               {{ is_dark == true and any_light_on == false and blocking_allowed == true }}
-          # Someone must be in the room, unless you just woke up
+          # Someone must be in the room, unless you just woke up or got home
           - alias: "If presence is not needed or someone is there"
             condition: template
             value_template: >
-              {{ trigger.id == "wake" or presence_required == false or presence_recent == true }}
-          # A manual off only ends with a new dark period or a wake-up
+              {{ trigger.id in ["wake", "unblocked"] or presence_required == false or presence_recent == true }}
+          # A manual off only ends with a new dark period, a wake-up or the end of blocking
           - alias: "If a manual off should not be respected"
             condition: template
             value_template: >
-              {{ trigger.id in ["dark", "wake"] or respect_manual_off == false or lights_turned_off_manually == false }}
+              {{ trigger.id in ["dark", "wake", "unblocked"] or respect_manual_off == false or lights_turned_off_manually == false }}
         sequence:
           - if:
               - condition: template
