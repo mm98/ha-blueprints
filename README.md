@@ -24,7 +24,7 @@ Select the **Import blueprint** button of a blueprint below, then create an auto
 Turns lights on when the room gets dark and off again when it gets bright. Made for evening lights that should follow the daylight instead of a clock.
 
 - Uses the average of one or more light sensors. The lights turn on below one level and off above a higher one, each after a short wait, so they do not flick on and off.
-- Optional motion sensors make sure that on a grey day the lights only come on when someone is in the room. By default they only count while the sun is up, so in the evening the lights stay on while you sit still.
+- Optional motion, occupancy or presence sensors make sure that on a grey day the lights only come on when someone is in the room. By default they only count while the sun is up, so in the evening the lights stay on while you sit still.
 - An optional wake-up entity, like an awake sensor, turns the lights on when you get up in the dark.
 - Blocking entities, like a sleep mode helper or "someone home", stop the lights from turning on. With "Turn Off When Blocked" on, the lights also turn off when one becomes active, for example when everyone leaves. When the last one clears and it is dark, the lights turn on, so they come on when you get home after dark.
 - If you turn the lights off yourself, they stay off until the next dark period, wake-up or end of blocking.
