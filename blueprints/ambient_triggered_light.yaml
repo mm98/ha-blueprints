@@ -1,10 +1,14 @@
 blueprint:
   name: Ambient-Triggered Light
   description: |
-    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. When the last blocking entity clears while it is dark, for example when you get home after dark or wake up, the lights turn on. A manual off is respected until the next dark period, wake-up or end of blocking.
+    Turns lights on when the room gets dark and off again when it gets bright, based on the light level alone. The average of one or more light sensors decides. Optional motion sensors make sure lights only come on during the day when someone is actually in the room, while evenings stay light level only. An optional wake-up entity turns the lights on when you get up in the dark. Blocking entities, like a sleep mode, stop the lights from turning on. When the last blocking entity clears while it is dark, for example when you get home after dark or wake up, the lights turn on. Optionally, the lights turn off when a blocking entity becomes active, for example when everyone leaves or sleep starts. A manual off is respected until the next dark period, wake-up or end of blocking.
 
     <details>
     <summary><strong>🧾 Version History</strong></summary>
+
+    **v1.2.0**: Turn Off When Blocked
+    - New option Turn Off When Blocked. When it is on, the lights turn off once a blocking entity has been active for Blocked For, for example when everyone leaves or sleep starts.
+    - Off by default, so existing automations behave as before.
 
     **v1.1.0**: Turn On When Blocking Ends
     - When the last blocking entity clears and it is dark, the lights turn on. With Someone home as an off blocker, the lights come on when you get home after dark.
@@ -175,7 +179,7 @@ blueprint:
       input:
         blocking_entity_on:
           name: Blocking Entities (on / true)
-          description: The lights do not turn on while any of these entities is on or true, e.g., Sleep mode. Blocking never turns lights off. When the last blocking entity clears and it is dark, the lights turn on.
+          description: The lights do not turn on while any of these entities is on or true, e.g., Sleep mode. When the last blocking entity clears and it is dark, the lights turn on.
           default: []
           selector:
             entity:
@@ -186,7 +190,7 @@ blueprint:
                 - switch
         blocking_entity_off:
           name: Blocking Entities (off / false)
-          description: The lights do not turn on while any of these entities is off or false, e.g., Someone home. Blocking never turns lights off. When the last blocking entity clears and it is dark, the lights turn on, e.g., when you get home after dark.
+          description: The lights do not turn on while any of these entities is off or false, e.g., Someone home. When the last blocking entity clears and it is dark, the lights turn on, e.g., when you get home after dark.
           default: []
           selector:
             entity:
@@ -195,6 +199,18 @@ blueprint:
                 - binary_sensor
                 - input_boolean
                 - switch
+        turn_off_when_blocked:
+          name: Turn Off When Blocked
+          description: Turn the lights off when a blocking entity becomes active, for example when everyone leaves or sleep starts. When off, blocking only stops the lights from turning on.
+          default: false
+          selector:
+            boolean: {}
+        blocked_delay:
+          name: Blocked For
+          description: How long a blocking entity must be active before the lights turn off. A short wait stops a brief glitch, like a phone losing its location, from switching them off.
+          default: "00:01:00"
+          selector:
+            time: {}
 
     # Manual control settings
     manual_section:
@@ -251,6 +267,7 @@ variables:
   blocking_entity_off: !input blocking_entity_off
   respect_manual_off: !input respect_manual_off
   log_to_activity: !input log_to_activity
+  turn_off_when_blocked: !input turn_off_when_blocked
 
   # Inputs may hold a list, a single entity or nothing
   lights: >
@@ -356,6 +373,16 @@ triggers:
     for: "00:00:02"
     id: unblocked
 
+  # A blocking entity became active, for example everyone left
+  - trigger: template
+    value_template: >
+      {% set on_list = [] if tv_block_on is none else ([tv_block_on] if tv_block_on is string else tv_block_on) %}
+      {% set off_list = [] if tv_block_off is none else ([tv_block_off] if tv_block_off is string else tv_block_off) %}
+      {{ on_list | select("is_state", ["on", "true"]) | list | count > 0
+         or off_list | select("is_state", ["off", "false"]) | list | count > 0 }}
+    for: !input blocked_delay
+    id: blocked
+
   # Home Assistant started, so a dark period during the restart is not missed
   - trigger: homeassistant
     event: start
@@ -416,6 +443,26 @@ actions:
                     {{ lights }}
           - variables:
               log_action: "on"
+
+      # Turn off: a blocking entity became active
+      - alias: "If blocked and turning off when blocked is on"
+        conditions:
+          - condition: trigger
+            id: blocked
+          - alias: "If turning off is on, still blocked and a light is on"
+            condition: template
+            value_template: >
+              {{ turn_off_when_blocked == true and blocking_allowed == false and any_light_on == true }}
+        sequence:
+          - action: light.turn_off
+            data:
+              transition: >
+                {{ transition_duration }}
+            target:
+              entity_id: >
+                {{ lights }}
+          - variables:
+              log_action: "off"
 
       # Turn off: it is bright, or the room has been empty during the day
       - alias: "If it is bright or the room is empty"
