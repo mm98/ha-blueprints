@@ -138,7 +138,7 @@ blueprint:
       collapsed: true
       input:
         motion_entities:
-          name: Motion or Occupancy Sensors
+          name: Presence Sensors
           description: Optional motion, occupancy or presence sensors. When set, the lights only turn on if one of them detected someone within the timeout, and turn off after nobody is detected for the timeout. A sensor clearing never turns the lights off right away.
           default: []
           selector:
