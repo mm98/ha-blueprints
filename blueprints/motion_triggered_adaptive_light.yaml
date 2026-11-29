@@ -6,6 +6,9 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.6.1**: Presence Sensor Label
+    - The sensor input is now called Presence Sensor, the same as in Ambient-Triggered Light. It still lists motion, occupancy and presence sensors.
+
     **v1.6.0**: Occupancy and Presence Sensors
     - The sensor input now also accepts occupancy and presence sensors, for example mmWave presence sensors, not only motion sensors.
     - Existing automations keep working without changes.
@@ -66,7 +69,7 @@ blueprint:
   input:
     # Motion, occupancy or presence sensor input
     motion_entity:
-      name: Motion or Occupancy Sensor
+      name: Presence Sensor
       description: The motion, occupancy or presence sensor that turns the light on when it detects someone and lets it turn off after it clears.
       selector:
         entity:
