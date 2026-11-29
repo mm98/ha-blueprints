@@ -1,10 +1,15 @@
 blueprint:
   name: Motion-Triggered Adaptive Light
   description: |
-    Controls a light based on motion or occupancy, ambient brightness, and color temperature. Activates the light when motion or occupancy is detected and ambient light is below the threshold, and turns it off after motion stops or ambient light rises. Supports optional night mode with lower brightness, blocking entities, leaving manually turned on lights alone, and automatic light reset after Home Assistant restart or power recovery.
+    Controls a light based on motion or occupancy, ambient brightness, and color temperature. Activates the light when motion or occupancy is detected and ambient light is below the threshold, and turns it off after motion stops. Supports optional night mode with lower brightness, blocking entities, leaving manually turned on lights alone, and automatic light reset after Home Assistant restart or power recovery.
 
     <details>
     <summary><strong>🧾 Version History</strong></summary>
+
+    **v1.6.2**: Light No Longer Turns Itself Off
+    - The ambient light level is only checked before the light turns on. While the light is on, the sensor mostly measures the light itself, so new motion could turn the light off before the grace period ended.
+    - A reading taken while the light was still on no longer stops the light from turning on again. Some sensors only send a new reading a few seconds after motion.
+    - The light no longer turns off when the room gets bright during a motion session. It turns off when motion has stopped for the grace period.
 
     **v1.6.1**: Presence Sensor Label
     - The sensor input is now called Presence Sensor, the same as in Ambient-Triggered Light. It still lists motion, occupancy and presence sensors.
@@ -83,7 +88,7 @@ blueprint:
     # Light sensor input
     light_entity:
       name: Motion-Activated Light
-      description: The light that will be turned on when motion is detected and turned off after motion stops or ambient brightness increases.
+      description: The light that will be turned on when motion is detected and turned off after motion stops.
       selector:
         entity:
           domain: light
@@ -99,7 +104,7 @@ blueprint:
     # Ambient light sensor input
     ambient_sensor_entity:
       name: Ambient Light Sensor
-      description: The sensor that measures the surrounding light level to determine if it is dark enough to turn on the light.
+      description: The sensor that measures the surrounding light level to determine if it is dark enough to turn on the light. It is only checked before the light turns on, since the light itself raises the reading.
       selector:
         entity:
           domain: sensor
@@ -308,8 +313,16 @@ variables:
 
   light_turned_on_manually: &light_turned_on_manually >
     {{ is_state(light_entity, "on") and states[light_entity].context.parent_id is none }}
-  ambient_exceeded_threshold: &ambient_exceeded_threshold >
+  ambient_exceeded_threshold: >
     {{ states(ambient_sensor_entity) | int(0) >= ambient_threshold | int(0) }}
+  # Dark enough to turn the light on. A reading from before the light last
+  # turned off was taken with the light on, so it does not count as bright.
+  ambient_dark: >
+    {% set ambient = states[ambient_sensor_entity] %}
+    {% set light = states[light_entity] %}
+    {% set below = ambient is not none and ambient.state | is_number and ambient.state | float < ambient_threshold | float(0) %}
+    {% set from_light = ambient is not none and light is not none and light.state == "off" and ambient.last_reported < light.last_changed %}
+    {{ below or from_light }}
   # Blocking inputs may hold a list, a single entity (older automations) or nothing
   blocking_entities_on: >
     {{ [] if blocking_entity_on is none else ([blocking_entity_on] if blocking_entity_on is string else blocking_entity_on) }}
@@ -337,8 +350,6 @@ variables:
     {{ night_brightness_level if is_nightmode == true else brightness_level }}
   color_temperature_effective: &color_temperature_effective >
     {{ night_color_temperature if is_nightmode == true else color_temperature }}
-  # Set during a motion session when the room gets bright enough
-  end_session: false
 
 triggers:
   # Trigger when motion turns on
@@ -367,28 +378,15 @@ conditions:
         conditions:
           - condition: trigger
             id: motion
-          - condition: numeric_state
-            entity_id: !input ambient_sensor_entity
-            below: !input ambient_threshold
+          - alias: "If Ambient is below threshold"
+            condition: template
+            value_template: >
+              {{ ambient_dark == true }}
           - alias: "If Blocking entities are satisfied"
             condition: template
             value_template: >
               {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
         alias: If Motion detected, ambient below threshold and no blocking
-
-      # When motion detected, light already on, and ambient brightness above or equal to threshold
-      - condition: and
-        conditions:
-          - condition: trigger
-            id: motion
-          - alias: "If Ambient is equal to or above threshold"
-            condition: template
-            value_template: >
-              {{ ambient_exceeded_threshold == true }}
-          - condition: state
-            entity_id: !input light_entity
-            state: "on"
-        alias: If Motion detected, ambient equal to or above threshold and light already on
 
       # When Home Assistant restarts and reset light option is enabled
       - condition: and
@@ -424,9 +422,9 @@ actions:
     then:
       - alias: "If Ambient light is below threshold"
         if:
-          - condition: numeric_state
-            entity_id: !input ambient_sensor_entity
-            below: !input ambient_threshold
+          - condition: template
+            value_template: >
+              {{ ambient_dark == true }}
         then:
           # Turn on the light with effective brightness and color temperature (night/day aware)
           - service: light.turn_on
@@ -477,10 +475,10 @@ actions:
                       value_template: >
                         {{ wait.trigger is not none and wait.trigger.id == "motion_again" }}
                   then:
-                    # Re-check the current state of the room, light and night mode
+                    # Re-check the light, blocking and night mode. The ambient light is
+                    # not checked again, since the light itself raises the reading.
                     - variables:
                         light_turned_on_manually: *light_turned_on_manually
-                        ambient_exceeded_threshold: *ambient_exceeded_threshold
                         blocking_entity_on_allowed: *blocking_entity_on_allowed
                         blocking_entity_off_allowed: *blocking_entity_off_allowed
                         is_nightmode: *is_nightmode
@@ -493,53 +491,36 @@ actions:
                           value_template: >
                             {{ not (keep_manual_light_on == true and light_turned_on_manually == true) }}
                       then:
-                        - choose:
-                            # Still dark and not blocked: refresh brightness and color
-                            - alias: "If ambient below threshold and no blocking"
-                              conditions:
-                                - condition: numeric_state
-                                  entity_id: !input ambient_sensor_entity
-                                  below: !input ambient_threshold
+                        # Not blocked: refresh brightness and color
+                        - alias: "If no blocking"
+                          if:
+                            - condition: template
+                              value_template: >
+                                {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
+                          then:
+                            - service: light.turn_on
+                              data:
+                                brightness_pct: >
+                                  {{ brightness_effective }}
+                                color_temp_kelvin: >
+                                  {{ color_temperature_effective }}
+                                transition: !input transition_duration
+                              target:
+                                entity_id: !input light_entity
+                            - alias: "Turn on additional targets"
+                              if:
                                 - condition: template
                                   value_template: >
-                                    {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
-                              sequence:
-                                - service: light.turn_on
-                                  data:
-                                    brightness_pct: >
-                                      {{ brightness_effective }}
-                                    color_temp_kelvin: >
-                                      {{ color_temperature_effective }}
-                                    transition: !input transition_duration
-                                  target:
-                                    entity_id: !input light_entity
-                                - alias: "Turn on additional targets"
-                                  if:
-                                    - condition: template
-                                      value_template: >
-                                        {{ additional_targets | length > 0 }}
-                                  then:
-                                    - service: homeassistant.turn_on
-                                      target: !input additional_targets
+                                    {{ additional_targets | length > 0 }}
+                              then:
+                                - service: homeassistant.turn_on
+                                  target: !input additional_targets
 
-                            # Bright enough and the light is on: end the session
-                            - alias: "If ambient equal to or above threshold and light on"
-                              conditions:
-                                - condition: template
-                                  value_template: >
-                                    {{ ambient_exceeded_threshold == true }}
-                                - condition: state
-                                  entity_id: !input light_entity
-                                  state: "on"
-                              sequence:
-                                - variables:
-                                    end_session: true
-
-              # Stop when motion has ended, or when it got bright enough
+              # Stop when motion has ended for the grace period
               until:
                 - condition: template
                   value_template: >
-                    {{ end_session == true or wait.trigger is none or wait.trigger.id == "motion_ended" }}
+                    {{ wait.trigger is none or wait.trigger.id == "motion_ended" }}
 
   # Always turn off light at the end, ensuring no light remains on
   - service: light.turn_off
