@@ -28,6 +28,9 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.0.1**
+    - Stopped Home Assistant from warning that a built-in counter sensor is handed to the counter and input_number actions. Those actions only ever run for a Counter or input_number helper, so nothing changes in how the blueprint works.
+
     **v1.0.0**: Initial Release
     - Counts state transitions of an appliance and sends a mobile notification when a configurable upper limit is reached.
     - Supports both Counter / input_number helpers (auto-incremented by the blueprint) and built-in counter sensors (read-only, monitored for the threshold).
@@ -322,7 +325,7 @@ actions:
                 sequence:
                   - service: counter.increment
                     target:
-                      entity_id: !input counter_entity
+                      entity_id: "{{ counter_entity }}"
 
               - alias: "If counter is an input_number helper"
                 conditions:
@@ -332,9 +335,13 @@ actions:
                 sequence:
                   - service: input_number.set_value
                     target:
-                      entity_id: !input counter_entity
+                      entity_id: "{{ counter_entity }}"
                     data:
                       value: "{{ count + 1 }}"
+            # The helper actions target "{{ counter_entity }}" instead of `!input counter_entity`
+            # on purpose. With a literal `!input`, Home Assistant's config check sees a sensor
+            # handed to counter/input_number actions and raises a repair, even though the
+            # domain checks above mean those actions never run for a sensor.
             # When counter_entity is a sensor, no increment is performed: the device
             # owns the sensor value. The counter_changed branch below handles the
             # threshold check on the next sensor update.
@@ -405,7 +412,7 @@ actions:
                         sequence:
                           - service: counter.reset
                             target:
-                              entity_id: !input counter_entity
+                              entity_id: "{{ counter_entity }}"
 
                       - alias: "Reset input_number helper to 0"
                         conditions:
@@ -415,6 +422,6 @@ actions:
                         sequence:
                           - service: input_number.set_value
                             target:
-                              entity_id: !input counter_entity
+                              entity_id: "{{ counter_entity }}"
                             data:
                               value: 0
