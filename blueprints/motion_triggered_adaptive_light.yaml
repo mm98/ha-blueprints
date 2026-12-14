@@ -6,6 +6,10 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.6.3**: Late Dark Reading
+    - Some sensors send a fresh light reading a moment after they detect motion. Until then the old reading still counts, which can be the light's own glow from the last visit, so the light stayed off.
+    - The light now also turns on when the reading drops below the threshold within 10 seconds after motion was detected.
+
     **v1.6.2**: Light No Longer Turns Itself Off
     - New motion while the light is on no longer turns it off when the light level is at or above the threshold. The light itself raises the reading, so it could turn off before the grace period ended.
     - The light now turns off when motion has stopped for the grace period.
@@ -309,6 +313,7 @@ variables:
   additional_targets: !input additional_targets
   keep_manual_light_on: !input keep_manual_light_on
   light_entity: !input light_entity
+  motion_entity: !input motion_entity
 
   light_turned_on_manually: &light_turned_on_manually >
     {{ is_state(light_entity, "on") and states[light_entity].context.parent_id is none }}
@@ -350,6 +355,14 @@ triggers:
     to: "on"
     id: motion
 
+  # Trigger when the light reading drops below the threshold just after motion.
+  # Some sensors send a fresh reading a moment after motion, so the motion trigger
+  # can still see an old, too bright reading (for example the light's own glow).
+  - platform: numeric_state
+    entity_id: !input ambient_sensor_entity
+    below: !input ambient_threshold
+    id: late_dark
+
   # Trigger when Home Assistant starts
   - platform: homeassistant
     event: start
@@ -377,6 +390,28 @@ conditions:
             value_template: >
               {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
         alias: If Motion detected, ambient below threshold and no blocking
+
+      # When the reading turned dark within 10 seconds after motion started,
+      # motion is still on, the light is off and no blocking entity is active
+      - condition: and
+        conditions:
+          - condition: trigger
+            id: late_dark
+          - condition: state
+            entity_id: !input motion_entity
+            state: "on"
+          - condition: state
+            entity_id: !input light_entity
+            state: "off"
+          - alias: "If motion started less than 10 seconds ago"
+            condition: template
+            value_template: >
+              {{ (now() - states[motion_entity].last_changed).total_seconds() < 10 }}
+          - alias: "If Blocking entities are satisfied"
+            condition: template
+            value_template: >
+              {{ blocking_entity_on_allowed == true and blocking_entity_off_allowed == true }}
+        alias: If it turned dark just after motion was detected
 
       # When Home Assistant restarts and reset light option is enabled
       - condition: and
@@ -408,7 +443,9 @@ actions:
   - alias: "If triggered by motion"
     if:
       - condition: trigger
-        id: motion
+        id:
+          - motion
+          - late_dark
     then:
       - alias: "If Ambient light is below threshold"
         if:
