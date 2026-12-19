@@ -6,6 +6,10 @@ blueprint:
     <details>
     <summary><strong>🧾 Version History</strong></summary>
 
+    **v1.6.4**: Light Always Turns Off
+    - The light could stay on after the room was empty, when the sensor's change to off was missed, for example because it came in while new motion was being handled or because the sensor was unavailable.
+    - The run now also checks the sensor after every grace period, and turns the light off once the sensor has not been on for the whole grace period.
+
     **v1.6.3**: Late Dark Reading
     - Some sensors send a fresh light reading a moment after they detect motion. Until then the old reading still counts, which can be the light's own glow from the last visit, so the light stayed off.
     - The light now also turns on when the reading drops below the threshold within 10 seconds after motion was detected.
@@ -314,6 +318,7 @@ variables:
   keep_manual_light_on: !input keep_manual_light_on
   light_entity: !input light_entity
   motion_entity: !input motion_entity
+  motion_grace_period: !input motion_grace_period
 
   light_turned_on_manually: &light_turned_on_manually >
     {{ is_state(light_entity, "on") and states[light_entity].context.parent_id is none }}
@@ -480,8 +485,12 @@ actions:
           - alias: "Keep the light on until motion ends"
             repeat:
               sequence:
-                # Wait for motion to stop for the grace period, or for new motion
+                # Wait for motion to stop for the grace period, or for new motion.
+                # The timeout makes the run look at the sensor again after each
+                # grace period, so a missed change to off cannot keep it waiting.
                 - alias: "Wait for motion to end, or for new motion"
+                  timeout: !input motion_grace_period
+                  continue_on_timeout: true
                   wait_for_trigger:
                     - platform: state
                       entity_id: !input motion_entity
@@ -547,11 +556,14 @@ actions:
                                     - service: homeassistant.turn_on
                                       target: !input additional_targets
 
-              # Stop when motion has ended for the grace period
+              # Stop when motion has ended for the grace period, also when the
+              # change to off happened while the run was not waiting for it
               until:
                 - condition: template
                   value_template: >
-                    {{ wait.trigger is none or wait.trigger.id == "motion_ended" }}
+                    {{ (wait.trigger is not none and wait.trigger.id == "motion_ended")
+                      or (not is_state(motion_entity, "on")
+                        and now() - states[motion_entity].last_changed >= as_timedelta(motion_grace_period)) }}
 
   # Always turn off light at the end, ensuring no light remains on
   - service: light.turn_off
